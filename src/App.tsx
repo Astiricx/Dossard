@@ -5,6 +5,7 @@ import type { ISODate, WorkoutId } from './domain/index.ts';
 import { appStore, useApp } from './app/store.ts';
 import { GarminTokenCard } from './features/athlete/GarminTokenCard.tsx';
 import { ThresholdsForm } from './features/athlete/ThresholdsForm.tsx';
+import { GoalView } from './features/goal/GoalView.tsx';
 import { StatsView } from './features/stats/StatsView.tsx';
 import { LOCAL_ATHLETE_ID } from './features/athlete/thresholds.ts';
 import { BackupCard } from './features/backup/BackupCard.tsx';
@@ -15,8 +16,8 @@ import { formatDistance, formatDuration } from './features/workout-builder/model
 import { card, iconButton, SportBadge, tab, TrashIcon } from './features/workout-builder/ui.tsx';
 import { WorkoutBuilder } from './features/workout-builder/WorkoutBuilder.tsx';
 
-type View = 'calendar' | 'sessions' | 'stats' | 'profile';
-const VIEWS: readonly (readonly [View, string])[] = [['calendar', 'Calendrier'], ['sessions', 'Séances'], ['stats', 'Statistiques'], ['profile', 'Profil']];
+type View = 'calendar' | 'sessions' | 'goal' | 'stats' | 'profile';
+const VIEWS: readonly (readonly [View, string])[] = [['calendar', 'Calendrier'], ['sessions', 'Séances'], ['goal', 'Objectif'], ['stats', 'Statistiques'], ['profile', 'Profil']];
 
 interface Editing {
   id: WorkoutId | null;
@@ -95,6 +96,7 @@ export default function App() {
         {status === 'booting' ? <p className="text-sm text-mute">Chargement de tes données…</p>
           : status === 'error' ? <p className="text-sm">Impossible de lire les données stockées sur cet appareil. Recharge la page.</p>
           : view === 'calendar' ? <CalendarView onCreate={(date) => open(null, 'calendar', date)} onEdit={(id) => open(id, 'calendar')} />
+          : view === 'goal' ? <GoalView onOpenCalendar={() => setView('calendar')} />
           : view === 'stats' ? <StatsView />
           : view === 'profile' ? <div className="space-y-4"><ThresholdsForm /><GarminTokenCard /><BackupCard /></div>
           : (

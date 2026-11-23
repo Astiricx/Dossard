@@ -148,3 +148,10 @@ passent de l'une à l'autre par l'export JSON existant.
 
 Note : « TSS », « NP » et « IF » sont des marques de TrainingPeaks. Les formules sont publiques, les
 noms ne le sont pas : dans l'interface, la charge s'appellera autrement.
+
+## Objectif « 10 km de Carquefou, sub 39 » (`src/features/goal/`)
+
+- `model/plan.ts` : séances types (blocs structurés, comme le constructeur), mois chill de 6 semaines à partir du 23/11/2026, préparation construite à rebours depuis la date de course (un dimanche, réglable). Les identifiants des séances commencent par `carq-` : le plan s'installe, se replanifie et se retire sans toucher aux autres séances ; les séances déjà rapprochées d'une activité sont conservées.
+- `model/progress.ts` : adhérence semaine par semaine (séances rapprochées, km réellement courus, charge), meilleur 3/5/10 km sur les séries des 8 dernières semaines et estimation de Riegel, alertes (douleur, intensité pendant le mois chill, footings trop soutenus, volume au-dessus du plan, séances clés manquées, fatigue).
+- `GoalView.tsx` : onglet Objectif. Le ressenti d'une activité gagne une note de douleur de 0 à 10 (`SubjectiveFeedback.pain`), lue par les alertes. Pas de migration Dexie : le champ est optionnel.
+- Workflow : la compilation et les tests tournent sur toutes les branches ; seule `main` est publiée.

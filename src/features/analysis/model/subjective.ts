@@ -10,6 +10,12 @@ export const RPE_TEXT: Record<number, string> = {
 export const FEELING_VALUES = [1, 2, 3, 4, 5] as const;
 export const FEELING_TEXT: Record<number, string> = { 1: 'Très mauvaises', 2: 'Mauvaises', 3: 'Moyennes', 4: 'Bonnes', 5: 'Excellentes' };
 export const NOTE_MAX_LENGTH = 2000;
+export const PAIN_VALUES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+/** Repères de l'échelle de douleur, et ce qu'ils impliquent pour la suite. */
+export const PAIN_TEXT: Record<number, string> = {
+  0: 'Aucune douleur', 1: 'À peine perceptible', 2: 'Légère, acceptable', 3: 'Gênante', 4: 'Gênante, modifie la foulée',
+  5: 'Nette', 6: 'Forte', 7: 'Forte', 8: 'Très forte', 9: 'Très forte', 10: 'Insupportable',
+};
 
 /** Une valeur `undefined` efface le champ. */
 export type SubjectivePatch = { [K in keyof SubjectiveFeedback]?: SubjectiveFeedback[K] | undefined };
@@ -39,6 +45,7 @@ export function withSubjective(activity: CompletedActivity, patch: SubjectivePat
     if (note === '') delete subjective.note; else subjective.note = note;
   }
   if (subjective.rpe !== undefined && !(subjective.rpe >= 1 && subjective.rpe <= 10)) delete subjective.rpe;
+  if (subjective.pain !== undefined && !(Number.isInteger(subjective.pain) && subjective.pain >= 0 && subjective.pain <= 10)) delete subjective.pain;
 
   const fresh = resolveActivityLoad({ sport: activity.sport, summary: activity.summary, subjective }, { thresholds, ...(sex !== undefined ? { sex } : {}) });
   const current = activity.load;

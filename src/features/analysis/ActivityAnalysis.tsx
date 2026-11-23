@@ -15,7 +15,7 @@ import { axisTicks } from '../workout-builder/model/profile.ts';
 import { zoneBounds, zoneModelFor } from '../workout-builder/model/zones.ts';
 import { fieldLabel, input, tab } from '../workout-builder/ui.tsx';
 import { axisDomain, chartRows, effortMetric, type ChartRow, type EffortMetric } from './model/chart-rows.ts';
-import { FEELING_TEXT, FEELING_VALUES, fosterLoad, NOTE_MAX_LENGTH, RPE_TEXT, RPE_VALUES, withSubjective, type SubjectivePatch } from './model/subjective.ts';
+import { FEELING_TEXT, FEELING_VALUES, fosterLoad, NOTE_MAX_LENGTH, PAIN_TEXT, PAIN_VALUES, RPE_TEXT, RPE_VALUES, withSubjective, type SubjectivePatch } from './model/subjective.ts';
 import { streamOf, timeInZones, zoneOptions, type ZoneSource, type ZoneTime } from './model/zone-time.ts';
 import { useActivityStreams } from './useActivityStreams.ts';
 import { ZoneChart } from './ZoneChart.tsx';
@@ -216,7 +216,7 @@ const scaleButton =
 function Feeling({ activity }: { activity: CompletedActivity }) {
   const athlete = useApp((s) => s.athlete);
   const saveActivity = useApp((s) => s.actions.saveActivity);
-  const { rpe, feeling, note } = activity.subjective;
+  const { rpe, feeling, note, pain } = activity.subjective;
   const [draft, setDraft] = useState(note ?? '');
   useEffect(() => { setDraft(note ?? ''); }, [activity.id, note]);
   const save = (patch: SubjectivePatch): void =>
@@ -252,6 +252,20 @@ function Feeling({ activity }: { activity: CompletedActivity }) {
             </button>
           ))}
         </div>
+      </div>
+      <div className="mt-3">
+        <span className={fieldLabel} id="douleur-titre">Douleur (tibias ou autre){pain !== undefined ? ` : ${pain}/10, ${PAIN_TEXT[pain]?.toLowerCase() ?? ''}` : ''}</span>
+        <div className="grid grid-cols-11 gap-1" role="group" aria-labelledby="douleur-titre">
+          {PAIN_VALUES.map((value) => (
+            <button key={value} type="button" className={`${scaleButton} h-9 text-xs`} aria-pressed={pain === value} title={PAIN_TEXT[value]}
+              aria-label={`Douleur ${value} sur 10 : ${PAIN_TEXT[value]}`} onClick={() => save({ pain: pain === value ? undefined : value })}>{value}</button>
+          ))}
+        </div>
+        <p className="mt-1.5 text-xs text-mute">
+          {pain !== undefined && pain >= 3
+            ? 'À partir de 3/10, l’onglet Objectif conseille d’alléger ; à 5/10 ou deux fois de suite à 3/10, d’arrêter la course quelques jours.'
+            : 'Note 0 si tout va bien : c’est ce qui permet de voir une douleur apparaître ou disparaître au fil des séances.'}
+        </p>
       </div>
       <label className="mt-3 block">
         <span className={fieldLabel}>Notes</span>

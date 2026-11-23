@@ -42,6 +42,8 @@ export interface SubjectiveFeedback {
   fatigue?: 1 | 2 | 3 | 4 | 5;
   /** Sensations pendant la séance : 1 = très mauvaises, 5 = excellentes. */
   feeling?: 1 | 2 | 3 | 4 | 5;
+  /** Douleur pendant ou après la séance, de 0 (aucune) à 10 (insupportable). Sert aux alertes de blessure. */
+  pain?: number;
   note?: string;
 }
 

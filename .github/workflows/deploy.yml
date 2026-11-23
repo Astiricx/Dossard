@@ -1,12 +1,12 @@
-# deploy.yml — publie Dossard sur GitHub Pages à chaque envoi sur la branche main.
-# Étapes : installation, tests, compilation, puis mise en ligne du dossier dist.
-# Si un test échoue, rien n'est publié : le site garde sa version précédente.
+# deploy.yml — vérifie chaque envoi, et publie Dossard sur GitHub Pages depuis la branche main.
+# Sur n'importe quelle branche : installation, tests, compilation. Sur main seulement : mise en ligne.
+# Si un test ou la compilation échoue, rien n'est publié : le site garde sa version précédente.
 # Versions des actions : celles de l'exemple officiel de Vite (guide « Deploying a Static Site »).
 name: Publier sur GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:          # bouton « Run workflow » dans l'onglet Actions, pour republier à la main
 
 permissions:
@@ -14,17 +14,14 @@ permissions:
   pages: write
   id-token: write
 
-# Une seule publication à la fois : un nouvel envoi annule celle en cours.
+# Un nouvel envoi sur une branche annule la vérification en cours de CETTE branche seulement.
 concurrency:
-  group: pages
+  group: build-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Récupérer le code
         uses: actions/checkout@v7
@@ -47,8 +44,7 @@ jobs:
         run: npm run build
         env:
           # Le site est servi sous https://<compte>.github.io/<dépôt>/ : les fichiers compilés
-          # doivent pointer vers ce sous-dossier. Le nom vient du dépôt lui-même, donc rien à
-          # modifier si le dépôt est renommé.
+          # doivent pointer vers ce sous-dossier. Le nom vient du dépôt lui-même.
           BASE_PATH: /${{ github.event.repository.name }}/
 
       # Garde-fou : la clé Garmin ne doit jamais se retrouver dans le code publié.
@@ -60,13 +56,27 @@ jobs:
           fi
 
       - name: Préparer GitHub Pages
+        if: github.ref == 'refs/heads/main'
         uses: actions/configure-pages@v6
 
       - name: Envoyer le site
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v5
         with:
           path: ./dist
 
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Une seule publication à la fois.
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - name: Publier
         id: deployment
         uses: actions/deploy-pages@v5
