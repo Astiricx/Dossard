@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addDays, isoDate, thresholdsAt, type ActivityId, type AthleteId, type CompletedActivity, type ISODateTime, type PlanId, type Workout } from '../src/domain/index.ts';
 import { withSubjective } from '../src/features/analysis/model/subjective.ts';
-import { buildPlan, CHILL_START, dayIndex, GOAL, isPlanWorkout, PREP_START, raceDateProblem, scheduleWeeks, SESSIONS } from '../src/features/goal/model/plan.ts';
+import { buildPlan, CHECKPOINT, dayIndex, GOAL, isPlanWorkout, PLAN_START, PLAN_VERSION, planDiff, PREP_START, raceDateProblem, scheduleWeeks, SESSIONS } from '../src/features/goal/model/plan.ts';
 import { bestEffortS, predictTenK, progressAlerts, riegel, sessionOf, weekProgress } from '../src/features/goal/model/progress.ts';
 
 const NOW = '2026-11-23T20:00:00.000Z' as ISODateTime;
@@ -20,21 +20,21 @@ test('date de course : un dimanche, entre 6 et 14 semaines après le 4 janvier',
   assert.equal(raceDateProblem('2027-02-30'), 'invalid');
 });
 
-test('semaines : mois chill fixe, préparation alignée sur la course', () => {
+test('semaines : reprise fixe au 21 décembre, préparation alignée sur la course', () => {
   const weeks = scheduleWeeks(GOAL.defaultRaceDate);
-  assert.equal(weeks.length, 15);
-  assert.equal(weeks[0]!.start, CHILL_START);
-  assert.equal(weeks[6]!.start, PREP_START);
-  assert.equal(weeks[14]!.start, '2027-03-01');
+  assert.equal(weeks.length, 11);
+  assert.equal(weeks[0]!.start, PLAN_START);
+  assert.equal(weeks[2]!.start, PREP_START);
+  assert.equal(weeks[10]!.start, '2027-03-01');
   assert.ok(weeks.every((w) => dayIndex(w.start) === 0));
-  assert.deepEqual(weeks.slice(0, 6).map((w) => w.phase), Array(6).fill('transition'));
+  assert.deepEqual(weeks.slice(0, 2).map((w) => w.phase), ['transition', 'transition']);
   // Une semaine de moins : c'est le début de la préparation qui saute, jamais la fin.
   const earlier = scheduleWeeks(isoDate('2027-02-28'));
-  assert.equal(earlier.length, 14);
-  assert.equal(earlier[6]!.title, 'Seuil');
-  assert.equal(earlier[13]!.title, 'Affûtage et course');
+  assert.equal(earlier.length, 10);
+  assert.equal(earlier[2]!.title, 'Seuil');
+  assert.equal(earlier[9]!.title, 'Affûtage et course');
   // Une semaine de plus : la semaine de remise en route est répétée.
-  assert.deepEqual(scheduleWeeks(isoDate('2027-03-14')).slice(6, 8).map((w) => w.title), ['Remise en route', 'Remise en route']);
+  assert.deepEqual(scheduleWeeks(isoDate('2027-03-14')).slice(2, 4).map((w) => w.title), ['Remise en route', 'Remise en route']);
 });
 
 test('plan : séances datées, identifiants stables, phases sans chevauchement jusqu’à la course', () => {
@@ -43,8 +43,9 @@ test('plan : séances datées, identifiants stables, phases sans chevauchement j
   assert.equal(new Set(ids).size, ids.length);
   assert.ok(ids.every(isPlanWorkout));
   assert.deepEqual(build().workouts.map((w) => w.id), ids);                       // réinstaller ne crée rien de neuf
-  // Semaine 1 : aucune course à pied.
-  assert.equal(plan.workouts.filter((w) => w.sport === 'run' && w.date < addDays(CHILL_START, 7)).length, 0);
+  // Retour de voyage : rien avant le mercredi 23 décembre, qui commence par un footing.
+  const first = [...plan.workouts].sort((a, b) => a.date.localeCompare(b.date))[0]!;
+  assert.deepEqual([first.date, sessionOf(first)?.key], ['2026-12-23', 'footing-30']);
   // Pas de vélo avant le 26 décembre.
   assert.ok(plan.workouts.filter((w) => w.sport === 'bike').every((w) => w.date >= '2026-12-26'));
   // La course, le jour de la course, et l'événement associé.
@@ -54,7 +55,7 @@ test('plan : séances datées, identifiants stables, phases sans chevauchement j
   // Phases : contiguës, sans chevauchement, de la première semaine au jour de la course.
   assert.deepEqual(plan.phases.map((p) => p.phase), ['transition', 'base', 'build', 'peak', 'taper']);
   plan.phases.forEach((p, i) => { if (i > 0) assert.equal(p.startDate, addDays(plan.phases[i - 1]!.endDate, 1)); });
-  assert.equal(plan.phases[0]!.startDate, CHILL_START);
+  assert.equal(plan.phases[0]!.startDate, PLAN_START);
   assert.equal(plan.phases.at(-1)!.endDate, GOAL.defaultRaceDate);
   // Toutes les séances ont une charge calculable quand les seuils sont connus (sauf le renforcement, au RPE).
   assert.ok(plan.workouts.every((w) => w.planned.load !== null), plan.workouts.filter((w) => w.planned.load === null).map((w) => w.id).join());
@@ -65,12 +66,12 @@ test('plan : le volume de course monte progressivement et plafonne autour de 40 
   const km = plan.weeks.map((w) => plan.workouts
     .filter((x) => x.sport === 'run' && x.date >= w.start && x.date <= addDays(w.start, 6))
     .reduce((sum, x) => sum + (x.planned.distanceM ?? 0), 0) / 1000);
-  assert.equal(km[0], 0);
-  assert.ok(Math.max(...km) <= 42, `pic à ${Math.max(...km)} km`);
-  // Hors semaines de récupération, aucune hausse de plus de 30 % d'une semaine sur l'autre après la reprise.
-  for (let i = 3; i < km.length; i++) {
+  assert.ok(km[0]! <= 12, `semaine de reprise : ${km[0]} km`);
+  assert.ok(Math.max(...km) <= 40, `pic à ${Math.max(...km)} km`);
+  // Après la reprise, aucune hausse de plus de 25 % par rapport aux deux semaines précédentes.
+  for (let i = 2; i < km.length; i++) {
     const before = Math.max(km[i - 1]!, km[i - 2]!);
-    assert.ok(km[i]! <= before * 1.3 + 0.5, `S${i + 1} : ${km[i]!.toFixed(1)} km après ${before.toFixed(1)} km`);
+    assert.ok(km[i]! <= before * 1.25 + 0.5, `S${i + 1} : ${km[i]!.toFixed(1)} km après ${before.toFixed(1)} km`);
   }
   // Les séances de qualité n'apparaissent qu'à partir de janvier.
   const firstQuality = plan.workouts.filter((w) => sessionOf(w)?.category === 'run_quality').map((w) => w.date).sort()[0];
@@ -130,19 +131,19 @@ test('suivi : adhérence par semaine, d’après les séances rapprochées', () 
   assert.equal(weeks.at(-1)!.adherence, null);
 });
 
-test('alertes : la douleur passe avant tout, puis l’intensité pendant le mois chill', () => {
-  const base = { today: isoDate('2026-12-10'), workouts: [], weeks: [], prediction: null, prepStart: PREP_START, hrMaxBpm: 207 };
-  const stop = progressAlerts({ ...base, activities: [activity('a', '2026-12-09', { subjective: { pain: 6 } })] });
+test('alertes : la douleur passe avant tout, puis l’intensité pendant la reprise', () => {
+  const base = { today: isoDate('2026-12-30'), workouts: [], weeks: [], prediction: null, prepStart: PREP_START, hrMaxBpm: 207 };
+  const stop = progressAlerts({ ...base, activities: [activity('a', '2026-12-29', { subjective: { pain: 6 } })] });
   assert.equal(stop[0]!.level, 'stop');
   assert.match(stop[0]!.body, /médecin/);
   // Deux sorties d'affilée à 3/10 : arrêt aussi.
-  const twice = progressAlerts({ ...base, activities: [activity('a', '2026-12-09', { subjective: { pain: 3 } }), activity('b', '2026-12-07', { subjective: { pain: 3 } })] });
+  const twice = progressAlerts({ ...base, activities: [activity('a', '2026-12-29', { subjective: { pain: 3 } }), activity('b', '2026-12-27', { subjective: { pain: 3 } })] });
   assert.equal(twice[0]!.level, 'stop');
-  const once = progressAlerts({ ...base, activities: [activity('a', '2026-12-09', { subjective: { pain: 3 } }), activity('b', '2026-12-07', { subjective: { pain: 1 } })] });
+  const once = progressAlerts({ ...base, activities: [activity('a', '2026-12-29', { subjective: { pain: 3 } }), activity('b', '2026-12-27', { subjective: { pain: 1 } })] });
   assert.equal(once[0]!.level, 'warning');
-  // Une sortie à 4:20/km pendant le mois chill.
-  const chill = progressAlerts({ ...base, activities: [activity('a', '2026-12-09', { summary: { elapsedS: 1560, movingS: 1560, distanceM: 6000, avgSpeedMps: 6000 / 1560 } })] });
-  assert.match(chill.map((a) => a.title).join(), /Mois chill/);
+  // Une sortie à 4:20/km pendant la reprise.
+  const chill = progressAlerts({ ...base, activities: [activity('a', '2026-12-29', { summary: { elapsedS: 1560, movingS: 1560, distanceM: 6000, avgSpeedMps: 6000 / 1560 } })] });
+  assert.match(chill.map((a) => a.title).join(), /Reprise : trop rapide/);
   // Rien d'importé : on le dit.
   assert.match(progressAlerts({ ...base, activities: [] }).map((a) => a.title).join(), /Aucune course/);
 });
@@ -174,4 +175,20 @@ test('plan sans allure seuil déclarée : durées, distances et charges prévues
   const plan = buildPlan({ raceDate: GOAL.defaultRaceDate, athleteId: 'local' as AthleteId, athlete: null, now: NOW }, 'saison' as PlanId);
   const runs = plan.workouts.filter((w) => w.sport === 'run');
   assert.ok(runs.every((w) => w.planned.distanceM !== null && w.planned.durationS !== null), runs.filter((w) => w.planned.distanceM === null).map((w) => w.id).join());
+});
+
+test('mise à jour : un plan installé avec l’ancien mois chill est détecté et remplacé', () => {
+  const plan = build();
+  // L'ancienne version contenait des séances du 23 novembre au 3 janvier qui n'existent plus.
+  const old = [
+    { id: 'carq-2026-11-24-mobilite', date: isoDate('2026-11-24'), activityId: null },
+    { id: 'carq-2026-12-01-reprise-alterne', date: isoDate('2026-12-01'), activityId: 'a1' as ActivityId },   // réalisée : conservée
+    { id: 'carq-2026-12-27-footing-45', date: isoDate('2026-12-27'), activityId: null },
+    ...plan.workouts.filter((w) => w.date >= PREP_START),
+  ];
+  assert.deepEqual(planDiff(old, plan, isoDate('2026-12-20')), { missing: plan.workouts.filter((w) => w.date < PREP_START).length, obsolete: 2 });
+  assert.deepEqual(planDiff(plan.workouts, plan, isoDate('2026-12-20')), { missing: 0, obsolete: 0 });
+  assert.match(plan.race.goal?.note ?? '', new RegExp(`plan v${PLAN_VERSION}`));
+  // Point de contrôle : trois paliers, du plus ambitieux au plus prudent.
+  assert.deepEqual(CHECKPOINT.map((c) => c.goal), ['39:00', '39:30', '40:00']);
 });

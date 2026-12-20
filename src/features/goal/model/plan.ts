@@ -2,15 +2,16 @@
 // des séances du calendrier. Fonctions pures, sans état : l'installation est faite par l'onglet Objectif.
 //
 // Structure :
-//  - un « mois chill » de 6 semaines à partir du lundi 23 novembre 2026 : une semaine sans course,
-//    puis reprise par alternance course/marche et footings souples, vélo à partir du 26 décembre ;
+//  - deux semaines de reprise à partir du mercredi 23 décembre 2026, au retour d'un mois de voyage
+//    (5 sorties en 4 semaines) : footings souples seulement, vélo à partir du 26 décembre ;
 //  - une préparation structurée du lundi 4 janvier 2027 à la course, construite À REBOURS depuis la
 //    date de course : la dernière semaine est toujours l'affûtage, la précédente le dernier gros bloc.
 //    Changer la date de course allonge ou raccourcit le début de la préparation, jamais la fin.
 //
 // Les allures viennent de l'analyse de l'historique de l'athlète (10 km en 40:03 en mars 2026,
-// 5 km en 18:59 en mai 2026, fractionnés à 3:52–3:56/km en octobre-novembre). Ce sont des points
-// de départ : elles se recalent sur le test 3 000 m de fin janvier.
+// 5 km en 18:59 en mai 2026, fractionnés à 3:52–3:56/km en octobre-novembre). Après un mois de
+// voyage, les séances de janvier partent 5 s/km plus lentes ; le test 3 000 m de fin janvier fixe
+// l'objectif final (voir CHECKPOINT).
 import {
   addDays, diffDays, newId, parseISODate, thresholdsAt,
   type Athlete, type AthleteId, type BlockDuration, type BlockId, type EventId, type IntensityTarget, type ISODate, type ISODateTime,
@@ -22,7 +23,7 @@ import { plannedMetrics } from '../../../engine/index.ts';
 
 export const GOAL = {
   raceName: '10 km de Carquefou',
-  /** Date annoncée par l'athlète. Non confirmée publiquement au 23 novembre 2026 : réglable. */
+  /** Date annoncée par l'athlète. Toujours « à confirmer » publiquement au 20 décembre 2026 : réglable. */
   defaultRaceDate: '2027-03-07' as ISODate,
   distanceM: 10_000,
   targetTimeS: 39 * 60,
@@ -30,8 +31,20 @@ export const GOAL = {
 /** Allure cible en secondes par km : 39:00 / 10 = 3:54/km. */
 export const TARGET_PACE_S_PER_KM = GOAL.targetTimeS / (GOAL.distanceM / 1000);
 
-/** Début du mois chill : le lundi suivant le 10 km du 22 novembre 2026. */
-export const CHILL_START = '2026-11-23' as ISODate;
+/** Lundi de la semaine de reprise. La première séance est le mercredi 23 décembre 2026, au retour de voyage. */
+export const PLAN_START = '2026-12-21' as ISODate;
+/** Version du contenu du plan : sert à proposer la mise à jour d'un plan installé avec une version antérieure. */
+export const PLAN_VERSION = 2;
+
+/**
+ * Point de contrôle : le test 3 000 m de fin janvier décide de l'objectif final. Après un mois de
+ * voyage, viser 39:00 sans le vérifier serait un pari : ces seuils le transforment en décision.
+ */
+export const CHECKPOINT = [
+  { upTo: '10:50', goal: '39:00', pace: '3:54', text: 'Objectif sub 39 maintenu, allures du plan inchangées.' },
+  { upTo: '11:10', goal: '39:30', pace: '3:57', text: 'Viser 39:30 : séances à allure 10 km en 3:56–3:59, seuil inchangé.' },
+  { upTo: null, goal: '40:00', pace: '4:00', text: 'Viser 40:00 : toutes les allures de février ralenties de 5 s/km. Sub 39 se jouera sur une course de printemps.' },
+] as const;
 /** Début de la préparation structurée. */
 export const PREP_START = '2027-01-04' as ISODate;
 /** Préfixe des identifiants : il repère tout ce que le plan a créé, pour le retirer proprement. */
@@ -198,16 +211,16 @@ const SESSION_LIST: readonly SessionDef[] = [
     ] },
   // Course : séances clés.
   { key: 'fartlek-10x1', category: 'run_quality', sport: 'run', title: 'Fartlek 10 × (1 min vite / 1 min lent)', key_session: true,
-    description: 'Première séance de rythme : la « vite » entre 3:55 et 4:05, sans regarder la montre en permanence. Doit rester facile à finir.',
+    description: 'Première séance de rythme depuis novembre : la « vite » entre 4:00 et 4:10, sans regarder la montre en permanence. Doit rester facile à finir.',
     blocks: [wu(15, 'Échauffement en footing'), { repeat: 10, steps: [
-      { role: 'active', duration: min(1), target: pace('4:05', '3:55'), label: 'Vite, relâché' }, trot(min(1)),
+      { role: 'active', duration: min(1), target: pace('4:10', '4:00'), label: 'Vite, relâché' }, trot(min(1)),
     ] }, cd(10)] },
   { key: 'seuil-3x8', category: 'run_quality', sport: 'run', title: 'Seuil 3 × 8 min', key_session: true,
-    description: 'Allure seuil 4:08–4:14 pour cette première séance, récupération 2 min en trottinant. Par forte chaleur : courir à la FC (178–186) plutôt qu’à l’allure.',
-    blocks: [wu(15), { repeat: 3, steps: [{ role: 'active', duration: min(8), target: pace('4:14', '4:08'), label: 'Seuil' }, trot(min(2))] }, cd(10)] },
+    description: 'Premier seuil après la coupure : 4:12–4:18, récupération 2 min en trottinant. Si la FC dépasse 186 dès la 1re répétition, ralentir de 5 s/km.',
+    blocks: [wu(15), { repeat: 3, steps: [{ role: 'active', duration: min(8), target: pace('4:18', '4:12'), label: 'Seuil' }, trot(min(2))] }, cd(10)] },
   { key: 'seuil-2x12', category: 'run_quality', sport: 'run', title: 'Seuil 2 × 12 min', key_session: true,
-    description: 'Allure seuil 4:05–4:12, récupération 3 min. La 2e répétition doit être aussi rapide que la 1re.',
-    blocks: [wu(15), { repeat: 2, steps: [{ role: 'active', duration: min(12), target: INTENSITIES.threshold.target, label: 'Seuil' }, trot(min(3))] }, cd(10)] },
+    description: 'Allure seuil 4:10–4:15 (encore 5 s/km de marge après la coupure), récupération 3 min. La 2e répétition doit être aussi rapide que la 1re.',
+    blocks: [wu(15), { repeat: 2, steps: [{ role: 'active', duration: min(12), target: pace('4:15', '4:10'), label: 'Seuil' }, trot(min(3))] }, cd(10)] },
   { key: 'seuil-3x10', category: 'run_quality', sport: 'run', title: 'Seuil 3 × 10 min', key_session: true,
     description: 'Allure seuil 4:05–4:10, récupération 2 min. Séance de « soutien » de la vitesse spécifique.',
     blocks: [wu(15), { repeat: 3, steps: [{ role: 'active', duration: min(10), target: pace('4:10', '4:05'), label: 'Seuil' }, trot(min(2))] }, cd(10)] },
@@ -216,13 +229,13 @@ const SESSION_LIST: readonly SessionDef[] = [
     blocks: [wu(15), { role: 'active', duration: min(20), target: pace('4:10', '4:05'), label: 'Seuil continu' }, trot(min(3)),
       { repeat: 4, steps: [{ role: 'active', duration: m(200), target: pace('3:30', '3:20'), label: '200 m vif' }, trot(m(200))] }, cd(10)] },
   { key: 'vma-12x400', category: 'run_quality', sport: 'run', title: 'VMA 12 × 400 m', key_session: true,
-    description: '400 m en 1:24–1:27 (3:30–3:38/km), récupération 1:15 en trottinant. Sur piste ou portion plate et souple.',
-    blocks: [wu(15), strides(3), { repeat: 12, steps: [{ role: 'active', duration: m(400), target: INTENSITIES.vma.target, label: '400 m' }, trot(sec(75))] }, cd(10)] },
+    description: '400 m en 1:26–1:28 (3:35–3:40/km), récupération 1:15 en trottinant. Sur piste ou portion plate et souple. Arrêter à 10 si la foulée se dégrade.',
+    blocks: [wu(15), strides(3), { repeat: 12, steps: [{ role: 'active', duration: m(400), target: pace('3:40', '3:35'), label: '400 m' }, trot(sec(75))] }, cd(10)] },
   { key: 'vma-8x500', category: 'run_quality', sport: 'run', title: 'VMA 8 × 500 m', key_session: true,
     description: '500 m en 1:47–1:50 (3:34–3:40/km), récupération 1:30. Rappel de vitesse au milieu du bloc spécifique.',
     blocks: [wu(15), strides(2), { repeat: 8, steps: [{ role: 'active', duration: m(500), target: pace('3:40', '3:34'), label: '500 m' }, trot(sec(90))] }, cd(10)] },
   { key: 'test-3000', category: 'run_quality', sport: 'run', title: 'Test 3 000 m', key_session: true,
-    description: 'Test chronométré, idéalement sur piste. Départ prudent (premier km vers 3:40), puis accélérer. Repère : 3 000 m en 10:50 ou moins annonce un 10 km autour de 39 min. Le résultat recale les allures de février.',
+    description: 'Test chronométré, idéalement sur piste. Départ prudent (premier km vers 3:40), puis accélérer. C’est le point de contrôle de la préparation : 10:50 ou moins, objectif 39:00 maintenu ; 10:51 à 11:10, viser 39:30 ; au-delà, viser 40:00 (détail dans l’onglet Objectif).',
     blocks: [wu(20, 'Échauffement en footing, puis 5 min de gammes'), strides(3), { role: 'active', duration: m(3000), target: pace('3:45', '3:30'), label: '3 000 m chronométrés' }, cd(12)] },
   { key: 'spe-5x1000', category: 'run_quality', sport: 'run', title: 'Allure 10 km : 5 × 1 000 m', key_session: true,
     description: '1 000 m en 3:55–3:58, récupération 1:30 en trottinant. On s’approche de l’allure cible sans la forcer.',
@@ -264,20 +277,15 @@ export interface PlanWeek {
   days: Partial<Record<DayIndex, readonly string[]>>;
 }
 
-/** Le mois chill : 6 semaines à partir du 23 novembre 2026. */
-export const CHILL_WEEKS: readonly PlanWeek[] = [
-  { phase: 'transition', title: 'Coupure', focus: 'Aucune course. Les tibias se réparent : mobilité, renforcement doux et activités portées.',
-    days: { 0: ['mobilite'], 2: ['renfo-doux'], 3: ['portee-30'], 5: ['portee-30'], 6: ['mobilite'] } },
-  { phase: 'transition', title: 'Test de reprise', focus: 'Reprise par alternance course/marche, seulement après 7 jours sans douleur au quotidien.',
-    days: { 0: ['mobilite'], 1: ['reprise-alterne'], 2: ['renfo-doux'], 3: ['portee-30'], 4: ['reprise-alterne'], 6: ['footing-20'] } },
-  { phase: 'transition', title: 'Footings souples', focus: 'Trois footings de 25 à 30 min sur terrain souple. Aucune allure imposée.',
-    days: { 0: ['mobilite'], 1: ['footing-25'], 2: ['renfo-doux'], 4: ['footing-25'], 6: ['footing-30'] } },
-  { phase: 'transition', title: 'Volume doux', focus: 'On allonge un peu, toujours en endurance fondamentale.',
-    days: { 0: ['mobilite'], 1: ['footing-30'], 2: ['renfo-doux'], 3: ['footing-30'], 6: ['footing-40'] } },
-  { phase: 'transition', title: 'Noël et premier vélo', focus: 'Premières lignes droites si aucune douleur. Vélo dès le 26 décembre.',
-    days: { 0: ['mobilite'], 1: ['footing-35'], 2: ['renfo-doux'], 3: ['footing-30-ld'], 5: ['velo-ef-60'], 6: ['footing-45'] } },
-  { phase: 'transition', title: 'Transition', focus: 'Trois sorties à pied et deux à vélo : on arrive en janvier avec une base, pas avec de la fatigue.',
-    days: { 0: ['renfo'], 1: ['footing-35-ld'], 2: ['velo-ef-75'], 3: ['footing-35'], 5: ['velo-ef-60'], 6: ['sortie-55'] } },
+/**
+ * Deux semaines de reprise, du lundi 21 décembre 2026 au dimanche 3 janvier 2027. Rien avant le
+ * mercredi 23 (retour de voyage). Uniquement de l'endurance : les tibias et le cœur se réhabituent.
+ */
+export const RESTART_WEEKS: readonly PlanWeek[] = [
+  { phase: 'transition', title: 'Retour de voyage', focus: 'Reprise le mercredi 23. Deux footings souples, du vélo dès le 26 décembre, et la mobilité pour les tibias.',
+    days: { 2: ['footing-30'], 3: ['mobilite'], 5: ['velo-ef-60'], 6: ['footing-35'] } },
+  { phase: 'transition', title: 'Réactivation', focus: 'Trois sorties à pied faciles dont quatre lignes droites, deux sorties vélo. Aucune intensité avant le 4 janvier.',
+    days: { 0: ['renfo'], 1: ['footing-35-ld'], 2: ['velo-ef-75'], 3: ['footing-35'], 4: ['mobilite'], 5: ['velo-ef-60'], 6: ['sortie-50'] } },
 ];
 
 /**
@@ -290,15 +298,15 @@ export const PREP_WEEKS: readonly PlanWeek[] = [
   { phase: 'base', title: 'Seuil', focus: 'Premier seuil, prudent. Vélo tempo pour le travail aérobie sans impact.',
     days: { 0: ['renfo'], 1: ['seuil-3x8'], 2: ['velo-sst-2x15'], 3: ['footing-30'], 4: ['mobilite'], 5: ['velo-ef-60'], 6: ['sortie-60'] } },
   { phase: 'base', title: 'VMA et seuil', focus: 'Deux séances de qualité à pied, le samedi reste sur le vélo pour épargner les tibias.',
-    days: { 0: ['renfo'], 1: ['vma-12x400'], 2: ['velo-ef-75'], 3: ['seuil-2x12'], 4: ['mobilite'], 5: ['velo-ef-60'], 6: ['sortie-55'] } },
+    days: { 0: ['renfo'], 1: ['vma-12x400'], 2: ['velo-ef-75'], 3: ['seuil-2x12'], 4: ['mobilite'], 5: ['velo-ef-60'], 6: ['sortie-50'] } },
   { phase: 'base', title: 'Assimilation et test', focus: 'Volume réduit, PMA à vélo, puis test 3 000 m pour recaler les allures.',
     days: { 0: ['mobilite'], 1: ['footing-35-ld'], 2: ['velo-pma-5x3'], 3: ['footing-30'], 4: ['renfo'], 5: ['test-3000'], 6: ['sortie-50'] } },
-  { phase: 'build', title: 'Spécifique 1', focus: 'Première séance à allure 10 km, seuil en soutien. Quatrième sortie à pied si les tibias sont muets.',
-    days: { 0: ['renfo'], 1: ['spe-5x1000'], 2: ['velo-ef-75'], 3: ['seuil-3x10'], 4: ['mobilite'], 5: ['footing-30'], 6: ['sortie-60'] } },
+  { phase: 'build', title: 'Spécifique 1', focus: 'Première séance à allure 10 km, seuil en soutien. Le samedi reste sur le vélo : le volume à pied remonte d’abord par la qualité.',
+    days: { 0: ['renfo'], 1: ['spe-5x1000'], 2: ['velo-ef-75'], 3: ['seuil-3x10'], 4: ['mobilite'], 5: ['velo-ef-60'], 6: ['sortie-60'] } },
   { phase: 'build', title: 'Spécifique 2', focus: 'Allure cible sur 6 × 1 000 m, rappel de VMA.',
-    days: { 0: ['renfo'], 1: ['spe-6x1000'], 2: ['velo-ef-60'], 3: ['vma-8x500'], 4: ['mobilite'], 5: ['footing-30-ld'], 6: ['sortie-65'] } },
+    days: { 0: ['renfo'], 1: ['spe-6x1000'], 2: ['velo-ef-60'], 3: ['vma-8x500'], 4: ['mobilite'], 5: ['footing-30-ld'], 6: ['sortie-60'] } },
   { phase: 'build', title: 'Spécifique 3 : pic de volume', focus: 'Semaine la plus chargée : 3 × 2 000 m et seuil continu.',
-    days: { 0: ['renfo'], 1: ['spe-3x2000'], 2: ['velo-ef-75'], 3: ['seuil-20'], 4: ['mobilite'], 5: ['footing-30'], 6: ['sortie-70'] } },
+    days: { 0: ['renfo'], 1: ['spe-3x2000'], 2: ['velo-ef-75'], 3: ['seuil-20'], 4: ['mobilite'], 5: ['footing-30'], 6: ['sortie-65'] } },
   { phase: 'peak', title: 'Dernier gros bloc', focus: '2 × 3 000 m à allure course : la séance de confirmation. Le volume commence à baisser.',
     days: { 0: ['mobilite'], 1: ['spe-2x3000'], 2: ['velo-ef-60'], 3: ['footing-35-ld'], 4: ['renfo'], 5: ['footing-30'], 6: ['sortie-55'] } },
   { phase: 'taper', title: 'Affûtage et course', focus: 'Volume divisé par deux, intensité conservée. Dormir, bien manger, ne rien tester de nouveau.',
@@ -331,17 +339,17 @@ export function raceDateProblem(raceDate: string): RaceDateProblem | null {
 export interface ScheduledWeek extends PlanWeek {
   /** Lundi de la semaine. */
   start: ISODate;
-  /** Numéro affiché : S1 = première semaine du mois chill. */
+  /** Numéro affiché : S1 = semaine de reprise du 21 décembre. */
   number: number;
 }
-/** Toutes les semaines du plan, datées, du 23 novembre à la semaine de course. */
+/** Toutes les semaines du plan, datées, de la reprise à la semaine de course. */
 export function scheduleWeeks(raceDate: ISODate): ScheduledWeek[] {
   const prepCount = diffDays(PREP_START, addDays(raceDate, -6)) / 7 + 1;
   const prep: PlanWeek[] = prepCount >= PREP_WEEKS.length
     ? [...Array.from({ length: prepCount - PREP_WEEKS.length }, () => PREP_WEEKS[0] as PlanWeek), ...PREP_WEEKS]
     : PREP_WEEKS.slice(PREP_WEEKS.length - prepCount);
-  return [...CHILL_WEEKS, ...prep].map((week, i) => ({
-    ...week, number: i + 1, start: i < CHILL_WEEKS.length ? addDays(CHILL_START, 7 * i) : addDays(PREP_START, 7 * (i - CHILL_WEEKS.length)),
+  return [...RESTART_WEEKS, ...prep].map((week, i) => ({
+    ...week, number: i + 1, start: i < RESTART_WEEKS.length ? addDays(PLAN_START, 7 * i) : addDays(PREP_START, 7 * (i - RESTART_WEEKS.length)),
   }));
 }
 
@@ -387,7 +395,7 @@ export interface BuiltPlan {
 }
 
 const PHASE_NAMES: Record<PlanPhase, string> = {
-  transition: 'Mois chill', base: 'Développement', build: 'Spécifique 10 km', peak: 'Dernier bloc', taper: 'Affûtage', race: 'Course',
+  transition: 'Reprise', base: 'Développement', build: 'Spécifique 10 km', peak: 'Dernier bloc', taper: 'Affûtage', race: 'Course',
 };
 
 /**
@@ -422,9 +430,29 @@ export function buildPlan(ctx: BuildContext, planId: PlanId): BuiltPlan {
   }
   const race: RaceEvent = {
     id: RACE_EVENT_ID, name: GOAL.raceName, date: ctx.raceDate, priority: 'A', format: 'run', legs: { run: GOAL.distanceM },
-    goal: { timeS: GOAL.targetTimeS, note: 'Sub 39 : 3:54/km' },
+    goal: { timeS: GOAL.targetTimeS, note: `Sub 39 : 3:54/km (plan v${PLAN_VERSION})` },
   };
   return { weeks, workouts, phases, race };
+}
+
+/**
+ * Écart entre les séances du plan présentes dans le calendrier et celles d'un plan à jour : séances
+ * à venir manquantes, et séances non réalisées qui n'existent plus dans la nouvelle version. Les
+ * séances déjà rapprochées d'une activité ne comptent jamais : elles restent dans l'historique.
+ */
+export function planDiff(existing: Iterable<{ id: string; date: ISODate; activityId: Workout['activityId'] }>, built: Pick<BuiltPlan, 'workouts'>, today: ISODate): { missing: number; obsolete: number } {
+  const ids = new Set<string>();
+  const unlinked = new Set<string>();
+  for (const w of existing) {
+    if (!isPlanWorkout(w.id)) continue;
+    ids.add(w.id);
+    if (w.activityId === null) unlinked.add(w.id);
+  }
+  const fresh = new Set<string>(built.workouts.map((w) => w.id));
+  return {
+    missing: built.workouts.filter((w) => w.date >= today && !ids.has(w.id)).length,
+    obsolete: [...unlinked].filter((id) => !fresh.has(id)).length,
+  };
 }
 
 /** Sert aux séances ajoutées à la main par l'athlète : elles ne portent jamais le préfixe du plan. */

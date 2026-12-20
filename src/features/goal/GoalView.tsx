@@ -5,14 +5,14 @@ import { diffDays, parseISODate, thresholdsAt, type BlockDuration, type ISODate,
 import { plannedMetrics } from '../../engine/index.ts';
 import { appStore, useApp } from '../../app/store.ts';
 import { createAthlete, LOCAL_ATHLETE_ID, localToday, upsertSnapshot } from '../athlete/thresholds.ts';
-import { coverSpan, createSeasonPlan, macroCycles, PHASE_COLORS, removeRace, seasonPlan, upsertRace } from '../calendar/model/season.ts';
+import { coverSpan, createSeasonPlan, macroCycles, PHASE_COLORS, removeRace, SEASON_PLAN_ID, seasonPlan, upsertRace } from '../calendar/model/season.ts';
 import { longDate, shortDate } from '../calendar/model/weeks.ts';
 import { buildPmc } from '../stats/model/pmc.ts';
 import { describeTarget } from '../workout-builder/labels.ts';
 import { formatDuration, formatPace } from '../workout-builder/model/format.ts';
 import { card, CheckIcon, fieldLabel, ghostButton, input, inputInvalid, primaryButton, SportBadge } from '../workout-builder/ui.tsx';
 import {
-  buildPlan, CATEGORY_LABELS, CHILL_START, GOAL, INTENSITIES, isPlanWorkout, PLAN_PREFIX, PLAN_THRESHOLD_SPEED_MPS, planThresholds, PREP_START, RACE_DATE_PROBLEM_TEXT,
+  buildPlan, CATEGORY_LABELS, CHECKPOINT, GOAL, INTENSITIES, isPlanWorkout, PLAN_PREFIX, PLAN_START, PLAN_VERSION, planDiff, PLAN_THRESHOLD_SPEED_MPS, planThresholds, PREP_START, RACE_DATE_PROBLEM_TEXT,
   RACE_EVENT_ID, raceDateProblem, scheduleWeeks, SESSIONS, type SessionCategory, type SessionDef,
 } from './model/plan.ts';
 import { formatClock, predictTenK, progressAlerts, targetPaceText, weekProgress, type AlertLevel, type WeekProgress } from './model/progress.ts';
@@ -48,7 +48,7 @@ export function GoalView({ onOpenCalendar }: { onOpenCalendar: () => void }) {
   return (
     <div className="mx-auto max-w-6xl space-y-4">
       <Hero raceDate={raceDate} today={today} installed={installed} progress={progress} prediction={prediction === null ? null : prediction.timeS} loadingPrediction={loading} />
-      <InstallCard installed={installed} raceDate={raceDate} today={today} onOpenCalendar={onOpenCalendar} />
+      <InstallCard installed={installed} versionOk={race?.goal?.note?.includes(`(plan v${PLAN_VERSION})`) ?? false} raceDate={raceDate} today={today} onOpenCalendar={onOpenCalendar} />
       {installed ? (
         <>
           <Alerts alerts={alerts} />
@@ -75,7 +75,7 @@ function Hero({ raceDate, today, installed, progress, prediction, loadingPredict
   const adherence = recent.length > 0 ? recent.reduce((sum, w) => sum + (w.adherence ?? 0), 0) / recent.length : null;
   const tiles: { label: string; value: string; hint: string }[] = [
     { label: 'Compte à rebours', value: days > 0 ? `J-${days}` : days === 0 ? 'Jour J' : 'Passée', hint: longDate(raceDate) },
-    { label: 'Semaine en cours', value: current !== undefined ? `S${current.week.number}` : '—', hint: current !== undefined ? current.week.title : today < CHILL_START ? 'Le plan commence le 23 novembre' : 'Hors plan' },
+    { label: 'Semaine en cours', value: current !== undefined ? `S${current.week.number}` : '—', hint: current !== undefined ? current.week.title : today < PLAN_START ? 'Reprise le mercredi 23 décembre' : 'Hors plan' },
     { label: 'Course cette semaine', value: current !== undefined ? `${km(current.done.runKm)} km` : '—', hint: current !== undefined ? `sur ${km(current.planned.runKm)} km prévus` : '' },
     { label: 'Estimation 10 km', value: prediction !== null ? formatClock(prediction) : '—', hint: loadingPrediction ? 'Calcul en cours…' : prediction !== null ? `objectif ${formatClock(GOAL.targetTimeS)}` : 'Pas de 3 km continu sur 8 semaines' },
   ];
@@ -102,7 +102,7 @@ function Hero({ raceDate, today, installed, progress, prediction, loadingPredict
 
 // --- Installation du plan ------------------------------------------------------------------------
 
-function InstallCard({ installed, raceDate, today, onOpenCalendar }: { installed: boolean; raceDate: ISODate; today: ISODate; onOpenCalendar: () => void }) {
+function InstallCard({ installed, versionOk, raceDate, today, onOpenCalendar }: { installed: boolean; versionOk: boolean; raceDate: ISODate; today: ISODate; onOpenCalendar: () => void }) {
   const [text, setText] = useState<string>(raceDate);
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -110,7 +110,17 @@ function InstallCard({ installed, raceDate, today, onOpenCalendar }: { installed
   const problem = raceDateProblem(text);
   const date = parseISODate(text);
   const end = date ?? raceDate;
-  const foreignPhases = macroCycles(cycles).filter((c) => !c.id.startsWith(PLAN_PREFIX) && c.startDate <= end && c.endDate >= CHILL_START);
+  const workoutsById = useApp((s) => s.calendar.workouts);
+  const athlete = useApp((s) => s.athlete);
+  // Plan installé avec une version antérieure du programme (par exemple l'ancien mois chill) ?
+  const diff = useMemo(() => {
+    if (!installed) return null;
+    const built = buildPlan({ raceDate, athleteId: athlete?.id ?? LOCAL_ATHLETE_ID, athlete, now: nowIso() }, SEASON_PLAN_ID);
+    return planDiff(Object.values<Workout>(workoutsById), built, today);
+  }, [installed, raceDate, athlete, workoutsById, today]);
+  // Version enregistrée dans l'événement de course, ou écart constaté entre le calendrier et le plan à jour.
+  const outdated = diff !== null && (!versionOk || diff.missing > 0 || diff.obsolete > 0);
+  const foreignPhases = macroCycles(cycles).filter((c) => !c.id.startsWith(PLAN_PREFIX) && c.startDate <= end && c.endDate >= PLAN_START);
 
   const uninstall = (): number => {
     const state = appStore.getState();
@@ -134,13 +144,14 @@ function InstallCard({ installed, raceDate, today, onOpenCalendar }: { installed
     const built = buildPlan({ raceDate: date, athleteId, athlete: state.athlete, now }, base.id);
     // Deux phases ne peuvent pas couvrir le même jour : celles qui chevauchent le plan sont remplacées.
     for (const c of foreignPhases) state.actions.removeCycle(c.id);
-    state.actions.savePlan(upsertRace(coverSpan(base, CHILL_START, date, now), built.race, now));
+    state.actions.savePlan(upsertRace(coverSpan(base, PLAN_START, date, now), built.race, now));
     state.actions.saveCycles(built.phases);
     const existing = appStore.getState().calendar.workouts;
     const fresh = built.workouts.filter((w) => existing[w.id] === undefined);
     state.actions.saveWorkouts(fresh);
     setConfirming(false);
-    setMessage(`${fresh.length} séances ajoutées au calendrier, du ${longDate(CHILL_START)} au ${longDate(date)}.${kept > 0 ? ` ${kept} séance${kept > 1 ? 's' : ''} déjà réalisée${kept > 1 ? 's' : ''} conservée${kept > 1 ? 's' : ''}.` : ''}`);
+    const first = built.workouts.map((w) => w.date).sort()[0] ?? PLAN_START;
+    setMessage(`${fresh.length} séances ajoutées au calendrier, du ${longDate(first)} au ${longDate(date)}.${kept > 0 ? ` ${kept} séance${kept > 1 ? 's' : ''} déjà réalisée${kept > 1 ? 's' : ''} conservée${kept > 1 ? 's' : ''}.` : ''}`);
   };
 
   return (
@@ -151,7 +162,7 @@ function InstallCard({ installed, raceDate, today, onOpenCalendar }: { installed
           <p className="mt-1 text-sm text-mute">
             {installed
               ? 'Les séances sont dans l’onglet Calendrier, rapprochées automatiquement des activités importées le même jour. Tu peux les déplacer ou les modifier comme les autres.'
-              : `Le mois chill (6 semaines dès le ${longDate(CHILL_START)}) puis la préparation jusqu’à la course : environ 95 séances, les phases de la saison et la course en objectif A.`}
+              : 'Deux semaines de reprise à partir du mercredi 23 décembre, puis la préparation jusqu’à la course : 73 séances, les phases de la saison et la course en objectif A.'}
           </p>
         </div>
         <label className="w-44">
@@ -165,16 +176,24 @@ function InstallCard({ installed, raceDate, today, onOpenCalendar }: { installed
             <button type="button" className={ghostButton} onClick={() => setConfirming(false)}>Annuler</button>
           </>
         ) : (
-          <button type="button" className={primaryButton} disabled={problem !== null || (installed && text === raceDate)}
+          <button type="button" className={primaryButton} disabled={problem !== null || (installed && text === raceDate && !outdated)}
             onClick={() => { if (foreignPhases.length > 0 || installed) setConfirming(true); else install(); }}>
-            {installed ? 'Replanifier à cette date' : 'Installer le plan'}
+            {!installed ? 'Installer le plan' : text !== raceDate ? 'Replanifier à cette date' : 'Mettre à jour le plan'}
           </button>
         )}
       </div>
       {problem !== null ? <p className="mt-2 text-xs text-racing">{RACE_DATE_PROBLEM_TEXT[problem]}</p> : null}
+      {outdated && message === null ? (
+        <p className="mt-2 rounded-lg border border-amber-400/60 bg-amber-400/10 px-3 py-2 text-xs text-ink" role="status">
+          Une nouvelle version du plan est disponible : reprise le 23 décembre après ton voyage, allures de janvier plus prudentes et point de contrôle fin janvier.
+          {' '}{diff.obsolete > 0 ? `${diff.obsolete} séance${diff.obsolete > 1 ? 's' : ''} non réalisée${diff.obsolete > 1 ? 's' : ''} de l’ancienne version ser${diff.obsolete > 1 ? 'ont' : 'a'} retirée${diff.obsolete > 1 ? 's' : ''}, et les séances à venir recréées avec leurs nouvelles allures.` : 'Les séances à venir seront recréées avec leurs nouvelles allures.'}
+          {' '}Les séances déjà réalisées ne bougent pas.
+          {' '}Clique sur « Mettre à jour le plan ».
+        </p>
+      ) : null}
       {confirming ? (
         <p className="mt-2 text-xs text-ink" role="alert">
-          {installed ? 'Les séances du plan pas encore réalisées seront recréées pour la nouvelle date ; celles déjà réalisées restent. ' : ''}
+          {installed ? 'Les séances du plan pas encore réalisées seront remplacées par la nouvelle version ; celles déjà réalisées restent. ' : ''}
           {foreignPhases.length > 0 ? `${foreignPhases.length} phase${foreignPhases.length > 1 ? 's' : ''} de ta saison chevauche${foreignPhases.length > 1 ? 'nt' : ''} le plan et ser${foreignPhases.length > 1 ? 'ont' : 'a'} remplacée${foreignPhases.length > 1 ? 's' : ''}. ` : ''}
           Tes autres séances ne sont pas touchées.
         </p>
@@ -185,7 +204,7 @@ function InstallCard({ installed, raceDate, today, onOpenCalendar }: { installed
           <button type="button" className="font-medium text-ink underline underline-offset-2" onClick={onOpenCalendar}>Voir le calendrier</button>
         </p>
       ) : null}
-      <p className="mt-2 text-xs text-mute">La date du 7 mars n’était pas confirmée par l’organisateur au 23 novembre 2026 (l’édition 2026 avait lieu le 1er mars). Si elle change, choisis la nouvelle date : seul le début de la préparation s’ajuste.</p>
+      <p className="mt-2 text-xs text-mute">Au 20 décembre 2026, la date était toujours « à confirmer » (l’édition 2026 avait lieu le 1er mars, un calendrier annonce le 28 février 2027). Si elle change, choisis la nouvelle date : seul le début de la préparation s’ajuste.</p>
       {installed ? (
         <button type="button" className="mt-2 text-xs text-mute underline underline-offset-2 hover:text-racing"
           onClick={() => { const kept = uninstall(); setMessage(`Plan retiré.${kept > 0 ? ` ${kept} séance${kept > 1 ? 's' : ''} réalisée${kept > 1 ? 's' : ''} conservée${kept > 1 ? 's' : ''}.` : ''}`); }}>
@@ -346,7 +365,7 @@ function Paces() {
   return (
     <section className={section} aria-label="Allures de référence">
       <h2 className={h2}>Allures et intensités de la préparation</h2>
-      <p className="mt-1 text-sm text-mute">Calées sur un 10 km en 40 min environ en conditions fraîches. À ajuster après le test 3 000 m de fin janvier : si le test sort sous 10:50, garder ces allures ; au-dessus de 11:10, ralentir l’allure seuil de 5 s/km.</p>
+      <p className="mt-1 text-sm text-mute">Calées sur ton niveau de l’automne (10 km en 40 min environ en conditions fraîches). Après un mois de voyage, les séances de janvier partent 5 s/km plus lentes que ces repères ; ils redeviennent la référence en février, selon le test 3 000 m.</p>
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[40rem] text-left text-sm">
           <thead className="text-xs text-mute"><tr><th className="py-1 font-medium">Intensité</th><th className="font-medium">Allure /km</th><th className="font-medium">FC</th><th className="font-medium">Repère</th></tr></thead>
@@ -357,6 +376,22 @@ function Paces() {
                 <td className="py-2 pr-3 whitespace-nowrap text-ink tabular-nums">{row.pace}</td>
                 <td className="py-2 pr-3 text-xs whitespace-nowrap text-mute tabular-nums">{row.hr}</td>
                 <td className="py-2 text-xs text-mute">{row.cue}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <h3 className="mt-4 text-sm font-semibold text-ink">Point de contrôle : test 3 000 m de fin janvier</h3>
+      <div className="mt-2 overflow-x-auto">
+        <table className="w-full min-w-[32rem] text-left text-sm">
+          <thead className="text-xs text-mute"><tr><th className="py-1 font-medium">Temps du test</th><th className="font-medium">Objectif</th><th className="font-medium">Allure 10 km</th><th className="font-medium">Suite</th></tr></thead>
+          <tbody>
+            {CHECKPOINT.map((row, i) => (
+              <tr key={row.goal} className="border-t border-line align-top">
+                <td className="py-2 pr-3 whitespace-nowrap text-ink tabular-nums">{row.upTo !== null ? `${i === 0 ? '' : `${CHECKPOINT[i - 1]?.upTo ?? ''} à `}${row.upTo}` : `plus de ${CHECKPOINT[i - 1]?.upTo ?? ''}`}</td>
+                <td className="py-2 pr-3 font-semibold text-ink tabular-nums">{row.goal}</td>
+                <td className="py-2 pr-3 text-ink tabular-nums">{row.pace}/km</td>
+                <td className="py-2 text-xs text-mute">{row.text}</td>
               </tr>
             ))}
           </tbody>

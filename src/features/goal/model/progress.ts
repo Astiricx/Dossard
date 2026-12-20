@@ -158,10 +158,10 @@ export function progressAlerts(input: AlertInput): ProgressAlert[] {
     alerts.push({ level: 'warning', title: `Douleur ${lastPain}/10 à la dernière sortie`, body: 'Remplace la prochaine séance de qualité par du vélo, et reste sur terrain souple. Si la douleur revient au même niveau à la sortie suivante, coupe 5 jours.' });
   }
 
-  // 2. Mois chill : pas d'intensité.
+  // 2. Reprise : pas d'intensité avant le début de la préparation structurée.
   if (input.today < input.prepStart) {
     const fast = recentRuns.find((a) => a.summary.avgSpeedMps !== undefined && a.summary.avgSpeedMps > 1000 / 300 && (a.summary.distanceM ?? 0) > 3000);
-    if (fast !== undefined) alerts.push({ level: 'warning', title: 'Mois chill : trop rapide', body: `Sortie du ${fast.localDate} à moins de 5:00/km de moyenne. Jusqu’au 4 janvier, uniquement des footings souples : les tibias ont besoin de répétitions faciles, pas d’intensité.` });
+    if (fast !== undefined) alerts.push({ level: 'warning', title: 'Reprise : trop rapide', body: `Sortie du ${longDate(fast.localDate)} à moins de 5:00/km de moyenne. Jusqu’au 4 janvier, uniquement des footings souples : après un mois de voyage, les tibias et le cœur se réhabituent d’abord au volume facile.` });
   }
 
   // 3. Footings trop rapides : FC moyenne au-dessus de 80 % de la FC max sur une séance facile du plan.
